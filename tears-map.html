@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Карта слёз</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;1,400&family=Lora:wght@400;500&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --ink: #1a1a2e;
+    --ink-soft: #2d2d4a;
+    --fog: #8b8ba7;
+    --mist: #c8c8d8;
+    --paper: #f7f5f0;
+    --paper-warm: #ede9e0;
+    --tear: #6b8cba;
+    --tear-dark: #3d5a80;
+    --tear-pale: rgba(107, 140, 186, 0.15);
+    --gold: #c9a96e;
+  }
+
+  html, body {
+    height: 100%;
+    font-family: 'Lora', Georgia, serif;
+    background: var(--ink);
+    overflow: hidden;
+  }
+
+  #map {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    filter: saturate(0.6) brightness(0.85);
+  }
+
+  /* Telegram-style dark map tint */
+  .leaflet-tile-pane { filter: sepia(0.3) hue-rotate(185deg) brightness(0.75) saturate(1.4); }
+
+  /* Header */
+  #header {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    z-index: 1000;
+    padding: 14px 20px 10px;
+    background: linear-gradient(to bottom, rgba(26,26,46,0.97) 0%, rgba(26,26,46,0) 100%);
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    pointer-events: none;
+  }
+
+  #header-text h1 {
+    font-family: 'Playfair Display', serif;
+    font-style: italic;
+    font-size: 22px;
+    color: var(--paper);
+    letter-spacing: 0.01em;
+    line-height: 1.1;
+  }
+
+  #header-text p {
+    font-size: 11px;
+    color: var(--fog);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    margin-top: 2px;
+  }
+
+  #tear-drop-icon {
+    font-size: 28px;
+    line-height: 1;
+    filter: drop-shadow(0 0 8px rgba(107,140,186,0.6));
+  }
+
+  /* Counter */
+  #counter {
+    position: fixed;
+    top: 16px; right: 16px;
+    z-index: 1000;
+    background: rgba(26,26,46,0.85);
+    border: 0.5px solid rgba(107,140,186,0.3);
+    border-radius: 20px;
+    padding: 6px 14px;
+    font-size: 12px;
+    color: var(--tear);
+    letter-spacing: 0.04em;
+    backdrop-filter: blur(6px);
+  }
+
+  /* Add button */
+  #add-btn {
+    position: fixed;
+    bottom: 32px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1000;
+    background: var(--tear-dark);
+    color: var(--paper);
+    border: none;
+    border-radius: 28px;
+    padding: 14px 28px;
+    font-family: 'Lora', serif;
+    font-size: 15px;
+    letter-spacing: 0.03em;
+    cursor: pointer;
+    box-shadow: 0 4px 24px rgba(61,90,128,0.5);
+    transition: all 0.2s ease;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  #add-btn:active { transform: translateX(-50%) scale(0.96); }
+  #add-btn.adding {
+    background: #7a3d5c;
+    box-shadow: 0 4px 24px rgba(122,61,92,0.5);
+  }
+
+  #add-btn svg { width: 18px; height: 18px; flex-shrink: 0; }
+
+  /* Instruction banner */
+  #instruction {
+    position: fixed;
+    bottom: 86px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1000;
+    background: rgba(26,26,46,0.9);
+    border: 0.5px solid rgba(201,169,110,0.4);
+    border-radius: 12px;
+    padding: 10px 18px;
+    font-size: 13px;
+    color: var(--gold);
+    letter-spacing: 0.02em;
+    backdrop-filter: blur(6px);
+    white-space: nowrap;
+    display: none;
+    animation: fadeIn 0.3s ease;
+  }
+
+  /* Overlay backdrop */
+  #overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    background: rgba(10,10,20,0.75);
+    backdrop-filter: blur(4px);
+    animation: fadeIn 0.25s ease;
+  }
+
+  #overlay.active { display: flex; align-items: flex-end; }
+
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes slideUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+  @keyframes popIn {
+    from { transform: scale(0.85); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+  }
+
+  /* Bottom Sheet */
+  .sheet {
+    width: 100%;
+    background: var(--ink-soft);
+    border-radius: 20px 20px 0 0;
+    border-top: 0.5px solid rgba(107,140,186,0.25);
+    padding: 0 0 32px;
+    animation: slideUp 0.35s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .sheet-handle {
+    width: 40px;
+    height: 4px;
+    background: rgba(255,255,255,0.15);
+    border-radius: 2px;
+    margin: 14px auto 0;
+  }
+
+  .sheet-header {
+    padding: 20px 24px 0;
+  }
+
+  .sheet-title {
+    font-family: 'Playfair Display', serif;
+    font-size: 20px;
+    color: var(--paper);
+    margin-bottom: 4px;
+  }
+
+  .sheet-subtitle {
+    font-size: 12px;
+    color: var(--fog);
+    letter-spacing: 0.03em;
+  }
+
+  .sheet-body {
+    padding: 20px 24px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .field-label {
+    font-size: 11px;
+    color: var(--fog);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+
+  .field-label span {
+    color: var(--tear);
+    margin-left: 3px;
+  }
+
+  input[type="text"], textarea {
+    width: 100%;
+    background: rgba(255,255,255,0.06);
+    border: 0.5px solid rgba(107,140,186,0.3);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-family: 'Lora', serif;
+    font-size: 14px;
+    color: var(--paper);
+    outline: none;
+    resize: none;
+    transition: border-color 0.2s;
+    -webkit-appearance: none;
+  }
+
+  input[type="text"]:focus, textarea:focus {
+    border-color: rgba(107,140,186,0.7);
+  }
+
+  input[type="text"]::placeholder, textarea::placeholder {
+    color: rgba(139,139,167,0.5);
+    font-style: italic;
+  }
+
+  textarea { min-height: 90px; line-height: 1.5; }
+
+  .char-count {
+    font-size: 11px;
+    color: var(--fog);
+    text-align: right;
+    margin-top: 4px;
+  }
+
+  .location-badge {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(107,140,186,0.1);
+    border: 0.5px solid rgba(107,140,186,0.25);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13px;
+    color: var(--tear);
+  }
+
+  .location-badge svg { width: 16px; height: 16px; flex-shrink: 0; }
+
+  .submit-btn {
+    width: 100%;
+    background: var(--tear-dark);
+    color: var(--paper);
+    border: none;
+    border-radius: 12px;
+    padding: 15px;
+    font-family: 'Lora', serif;
+    font-size: 15px;
+    cursor: pointer;
+    margin-top: 4px;
+    transition: all 0.2s;
+    letter-spacing: 0.02em;
+  }
+
+  .submit-btn:active { transform: scale(0.98); }
+  .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* Popup card */
+  .popup-card {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 2100;
+    width: min(340px, 90vw);
+    background: var(--ink-soft);
+    border: 0.5px solid rgba(107,140,186,0.3);
+    border-radius: 16px;
+    padding: 24px;
+    animation: popIn 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .popup-card-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    margin-bottom: 16px;
+  }
+
+  .popup-name {
+    font-family: 'Playfair Display', serif;
+    font-size: 18px;
+    color: var(--paper);
+    font-style: italic;
+  }
+
+  .popup-close {
+    background: rgba(255,255,255,0.08);
+    border: none;
+    border-radius: 50%;
+    width: 32px;
+    height: 32px;
+    color: var(--fog);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    flex-shrink: 0;
+  }
+
+  .popup-divider {
+    height: 0.5px;
+    background: rgba(107,140,186,0.2);
+    margin-bottom: 14px;
+  }
+
+  .popup-label {
+    font-size: 10px;
+    color: var(--fog);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    margin-bottom: 8px;
+  }
+
+  .popup-reason {
+    font-size: 15px;
+    color: var(--paper-warm);
+    line-height: 1.65;
+    font-style: italic;
+  }
+
+  .popup-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 16px;
+    font-size: 11px;
+    color: var(--fog);
+  }
+
+  .popup-meta svg { width: 13px; height: 13px; }
+
+  /* Custom marker */
+  .tear-marker {
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.2s;
+  }
+  .tear-marker:hover { transform: scale(1.2); }
+
+  /* Loading */
+  #loading {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: var(--ink);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    transition: opacity 0.5s;
+  }
+
+  #loading h2 {
+    font-family: 'Playfair Display', serif;
+    font-style: italic;
+    font-size: 24px;
+    color: var(--paper);
+  }
+
+  #loading p { font-size: 13px; color: var(--fog); }
+
+  .loader-tear {
+    font-size: 40px;
+    animation: tearFall 1.5s ease-in-out infinite;
+  }
+
+  @keyframes tearFall {
+    0%, 100% { transform: translateY(-6px); opacity: 0.6; }
+    50% { transform: translateY(6px); opacity: 1; }
+  }
+
+  /* Ripple on map click when adding */
+  .adding-cursor { cursor: crosshair !important; }
+</style>
+</head>
+<body>
+
+<div id="loading">
+  <div class="loader-tear">💧</div>
+  <h2>Карта слёз</h2>
+  <p>Загружаем воспоминания…</p>
+</div>
+
+<div id="map"></div>
+
+<div id="header">
+  <div id="tear-drop-icon">💧</div>
+  <div id="header-text">
+    <h1>Карта слёз</h1>
+    <p>Место, где плакали другие</p>
+  </div>
+</div>
+
+<div id="counter">0 историй</div>
+
+<div id="instruction">Нажмите на карту, чтобы поставить метку</div>
+
+<button id="add-btn" onclick="toggleAddMode()">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 5v14M5 12h14"/>
+  </svg>
+  Добавить слезу
+</button>
+
+<!-- Form overlay -->
+<div id="overlay">
+  <div class="sheet" id="sheet-form">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <div class="sheet-title">Ваша история</div>
+      <div class="sheet-subtitle">Поделитесь, зачем вы здесь плакали</div>
+    </div>
+    <div class="sheet-body">
+      <div>
+        <div class="field-label">Ваше имя <span>*</span></div>
+        <input type="text" id="inp-name" placeholder="Как вас зовут?" maxlength="40" oninput="updateChars(this,'nc',40)"/>
+        <div class="char-count"><span id="nc">0</span>/40</div>
+      </div>
+      <div>
+        <div class="field-label">Почему вы здесь плакали <span>*</span></div>
+        <textarea id="inp-reason" placeholder="Расскажите свою историю…" maxlength="280" oninput="updateChars(this,'rc',280)"></textarea>
+        <div class="char-count"><span id="rc">0</span>/280</div>
+      </div>
+      <div class="location-badge" id="loc-badge">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+        </svg>
+        <span id="loc-text">Координаты не выбраны</span>
+      </div>
+      <button class="submit-btn" id="submit-btn" onclick="submitTear()" disabled>Оставить след 💧</button>
+    </div>
+  </div>
+</div>
+
+<!-- Popup overlay -->
+<div id="popup-overlay" style="display:none;position:fixed;inset:0;z-index:2000;background:rgba(10,10,20,0.7);backdrop-filter:blur(4px);" onclick="closePopup()">
+</div>
+<div id="popup-card" class="popup-card" style="display:none;" onclick="event.stopPropagation()">
+  <div class="popup-card-header">
+    <div class="popup-name" id="popup-name"></div>
+    <button class="popup-close" onclick="closePopup()">×</button>
+  </div>
+  <div class="popup-divider"></div>
+  <div class="popup-label">причина слёз</div>
+  <div class="popup-reason" id="popup-reason"></div>
+  <div class="popup-meta">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+    </svg>
+    <span id="popup-coords"></span>
+  </div>
+</div>
+
+<script>
+const STORAGE_KEY = 'tears-map-v1';
+
+let map, pendingLat = null, pendingLng = null, isAdding = false;
+let tears = [];
+let markers = [];
+
+function makeTearIcon(color = '#6b8cba') {
+  return L.divIcon({
+    className: '',
+    html: `<div class="tear-marker">
+      <svg width="28" height="34" viewBox="0 0 28 34" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M14 2C14 2 2 16 2 22C2 28.627 7.373 33 14 33C20.627 33 26 28.627 26 22C26 16 14 2 14 2Z"
+          fill="${color}" fill-opacity="0.85" stroke="white" stroke-width="1" stroke-opacity="0.3"/>
+      </svg>
+    </div>`,
+    iconSize: [28, 34],
+    iconAnchor: [14, 34],
+  });
+}
+
+function makePendingIcon() {
+  return L.divIcon({
+    className: '',
+    html: `<div class="tear-marker" style="animation: tearFall 1s ease-in-out infinite;">
+      <svg width="32" height="38" viewBox="0 0 32 38" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M16 2C16 2 2 18 2 25C2 32.18 8.268 37 16 37C23.732 37 30 32.18 30 25C30 18 16 2 16 2Z"
+          fill="#c9a96e" fill-opacity="0.9" stroke="white" stroke-width="1.5" stroke-opacity="0.5"/>
+      </svg>
+    </div>`,
+    iconSize: [32, 38],
+    iconAnchor: [16, 38],
+  });
+}
+
+let pendingMarker = null;
+
+async function loadTears() {
+  try {
+    const result = await window.storage.get(STORAGE_KEY, true);
+    if (result && result.value) {
+      tears = JSON.parse(result.value);
+    }
+  } catch(e) {
+    tears = [];
+  }
+  renderMarkers();
+  updateCounter();
+}
+
+async function saveTears() {
+  try {
+    await window.storage.set(STORAGE_KEY, JSON.stringify(tears), true);
+  } catch(e) {}
+}
+
+function renderMarkers() {
+  markers.forEach(m => map.removeLayer(m));
+  markers = [];
+
+  const colors = ['#6b8cba','#7a8cb8','#5e7ea8','#8098c0','#668ab0'];
+
+  tears.forEach((t, i) => {
+    const color = colors[i % colors.length];
+    const m = L.marker([t.lat, t.lng], { icon: makeTearIcon(color) });
+    m.on('click', () => showPopup(t));
+    m.addTo(map);
+    markers.push(m);
+  });
+}
+
+function updateCounter() {
+  const el = document.getElementById('counter');
+  const n = tears.length;
+  el.textContent = n === 0 ? 'Пока пусто' : n === 1 ? '1 история' : `${n} историй`;
+}
+
+function toggleAddMode() {
+  isAdding = !isAdding;
+  const btn = document.getElementById('add-btn');
+  const instr = document.getElementById('instruction');
+
+  if (isAdding) {
+    btn.classList.add('adding');
+    btn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg> Отмена`;
+    instr.style.display = 'block';
+    document.getElementById('map').classList.add('adding-cursor');
+    if (pendingMarker) { map.removeLayer(pendingMarker); pendingMarker = null; }
+    pendingLat = null; pendingLng = null;
+  } else {
+    btn.classList.remove('adding');
+    btn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg> Добавить слезу`;
+    instr.style.display = 'none';
+    document.getElementById('map').classList.remove('adding-cursor');
+    if (pendingMarker) { map.removeLayer(pendingMarker); pendingMarker = null; }
+    pendingLat = null; pendingLng = null;
+  }
+}
+
+function openForm() {
+  document.getElementById('overlay').classList.add('active');
+  const btn = document.getElementById('submit-btn');
+  btn.disabled = !(document.getElementById('inp-name').value.trim() && document.getElementById('inp-reason').value.trim());
+  setTimeout(() => document.getElementById('inp-name').focus(), 350);
+}
+
+function closeForm() {
+  document.getElementById('overlay').classList.remove('active');
+  document.getElementById('inp-name').value = '';
+  document.getElementById('inp-reason').value = '';
+  document.getElementById('nc').textContent = '0';
+  document.getElementById('rc').textContent = '0';
+}
+
+function updateChars(el, spanId, max) {
+  document.getElementById(spanId).textContent = el.value.length;
+  const nameOk = document.getElementById('inp-name').value.trim().length > 0;
+  const reasonOk = document.getElementById('inp-reason').value.trim().length > 0;
+  document.getElementById('submit-btn').disabled = !(nameOk && reasonOk);
+}
+
+async function submitTear() {
+  const name = document.getElementById('inp-name').value.trim();
+  const reason = document.getElementById('inp-reason').value.trim();
+  if (!name || !reason || pendingLat === null) return;
+
+  const tear = {
+    id: Date.now(),
+    name,
+    reason,
+    lat: pendingLat,
+    lng: pendingLng,
+    ts: new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })
+  };
+
+  tears.push(tear);
+  await saveTears();
+  renderMarkers();
+  updateCounter();
+
+  if (pendingMarker) { map.removeLayer(pendingMarker); pendingMarker = null; }
+  closeForm();
+  isAdding = false;
+
+  const btn = document.getElementById('add-btn');
+  btn.classList.remove('adding');
+  btn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg> Добавить слезу`;
+  document.getElementById('instruction').style.display = 'none';
+  document.getElementById('map').classList.remove('adding-cursor');
+  pendingLat = null; pendingLng = null;
+}
+
+function showPopup(t) {
+  document.getElementById('popup-name').textContent = t.name;
+  document.getElementById('popup-reason').textContent = t.reason;
+  document.getElementById('popup-coords').textContent = `${t.lat.toFixed(4)}, ${t.lng.toFixed(4)}${t.ts ? ' · ' + t.ts : ''}`;
+  document.getElementById('popup-overlay').style.display = 'block';
+  document.getElementById('popup-card').style.display = 'block';
+  document.getElementById('popup-card').style.animation = 'popIn 0.3s cubic-bezier(0.32, 0.72, 0, 1)';
+}
+
+function closePopup() {
+  document.getElementById('popup-overlay').style.display = 'none';
+  document.getElementById('popup-card').style.display = 'none';
+}
+
+// Close form on overlay click
+document.getElementById('overlay').addEventListener('click', function(e) {
+  if (e.target === this) closeForm();
+});
+
+// Init map
+window.addEventListener('load', async () => {
+  map = L.map('map', {
+    center: [30, 10],
+    zoom: 2,
+    zoomControl: false,
+    attributionControl: false,
+    minZoom: 2,
+    maxZoom: 16,
+  });
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+  }).addTo(map);
+
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+  map.on('click', (e) => {
+    if (!isAdding) return;
+    pendingLat = e.latlng.lat;
+    pendingLng = e.latlng.lng;
+
+    if (pendingMarker) map.removeLayer(pendingMarker);
+    pendingMarker = L.marker([pendingLat, pendingLng], { icon: makePendingIcon() }).addTo(map);
+
+    document.getElementById('loc-text').textContent =
+      `${pendingLat.toFixed(4)}° с.ш., ${pendingLng.toFixed(4)}° в.д.`;
+
+    openForm();
+  });
+
+  await loadTears();
+
+  // Hide loading
+  const loading = document.getElementById('loading');
+  loading.style.opacity = '0';
+  setTimeout(() => loading.style.display = 'none', 500);
+});
+</script>
+</body>
+</html>
